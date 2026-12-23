@@ -11,14 +11,40 @@ const INVISIBLE_CHARS = /[​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 /**
  * Cleans a person's name for PRIMO (Rehearsal 1 feedback 6/6):
  * - drops invisible characters (e.g. a trailing zero-width space in "Atiporn")
+ * - turns curly apostrophes into plain ones (D’Souza → D'Souza)
  * - for non-Thai names, NFKC-folds decorative Unicode letters back to plain ones
- *   ("𝘕𝘢𝘵𝘵𝘢𝘱𝘰𝘯𝘨" → "Nattapong"). Chinese/Japanese/Korean names are left as they are.
+ *   ("𝘕𝘢𝘵𝘵𝘢𝘱𝘰𝘯𝘨" → "Nattapong"). Members whose name has such
+ *   letters go to needs_review anyway (see findNonEnThChars);
+ *   for everyone else this only tidies odd spaces and punctuation.
  * Thai names skip NFKC: it would split SARA AM (ำ) into two characters.
  */
 export function cleanName(raw: string | null | undefined): string {
   if (!raw) return "";
-  const visible = raw.replace(INVISIBLE_CHARS, "");
+  const visible = raw.replace(INVISIBLE_CHARS, "").replace(/[‘’]/g, "'");
   return (isThaiText(visible) ? visible : visible.normalize("NFKC")).trim();
+}
+
+/** Any letter, mark, number, punctuation, emoji/symbol or private-use glyph that is neither plain ASCII, accented Latin (À-ɏ, Ḁ-ỿ) nor Thai. */
+const NON_EN_TH_CHAR = /(?![\x00-\x7F\u00C0-\u024F\u1E00-\u1EFF‘’]|\p{Script=Thai})[\p{L}\p{M}\p{N}\p{P}\p{So}\p{Co}]/gu;
+
+/**
+ * PRIMO only accepts English (A-Z) and Thai characters in names. Returns the
+ * distinct characters that are neither: other scripts (王, И, ع), styled letters
+ * ("𝘕𝘢𝘵"), emoji and foreign punctuation (،). Accented Latin (José) is let through
+ * unchanged for now, to see whether PRIMO takes it (KMKM decision). Spaces, digits and
+ * ASCII punctuation are allowed, and so are curly apostrophes (cleanName straightens them).
+ * Takes the raw CRM value: cleanName folds styled letters to plain ones, hiding them.
+ */
+export function findNonEnThChars(...rawNames: (string | null | undefined)[]): string[] {
+  return [...new Set(rawNames.join(" ").normalize("NFC").match(NON_EN_TH_CHAR) ?? [])];
+}
+
+/**
+ * True for a name that is nothing but question marks ("?", "??"): the original
+ * characters were lost before reaching the CRM. A stray "?" inside a real name is fine.
+ */
+export function isLostName(rawName: string | null | undefined): boolean {
+  return /^\s*\?[?\s]*$/.test(rawName ?? "");
 }
 
 /**

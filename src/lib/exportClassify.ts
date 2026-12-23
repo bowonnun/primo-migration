@@ -1,9 +1,15 @@
 import { toPrimoRecord, type MemberJoinRow, type PrimoRecord, type PrimoRecordOptions } from "./primoMapper";
 import { findEmailPartners, findPhonePartners, normalizeEmail, normalizePhone } from "./duplicateContacts";
-import { buildDisplayName } from "./transform";
+import { buildDisplayName, findNonEnThChars, isLostName } from "./transform";
 
 /** Machine-readable reason, for filtering / splitting work in Excel. */
-export type ReviewReasonCode = "DUPLICATE_PHONE" | "DUPLICATE_EMAIL" | "TIER_NOT_FOUND" | "ADDRESS_MISMATCH";
+export type ReviewReasonCode =
+  | "DUPLICATE_PHONE"
+  | "DUPLICATE_EMAIL"
+  | "NAME_NOT_EN_TH"
+  | "NAME_LOST"
+  | "TIER_NOT_FOUND"
+  | "ADDRESS_MISMATCH";
 
 /**
  * One row of needs_review.csv — meant to be handed to the team that cleans the
@@ -78,6 +84,11 @@ export interface ExportClassification {
  *
  * Duplicate LINE UIDs are no longer flagged: PRIMO asked for line_mid to be left
  * blank (it links LINE itself on first login), so they can't conflict on import.
+ * - NAME_NOT_EN_TH: first or last name has a character that is neither English A-Z
+ *   nor Thai, the only ones PRIMO accepts; accented Latin (José) is let through for
+ *   now (see findNonEnThChars)
+ * - NAME_LOST: first or last name is only question marks. Names that merely contain
+ *   a "?" are still sent (KMKM decision: minor typos)
  * - TIER_NOT_FOUND: tier_code doesn't resolve against the tier master data
  * - ADDRESS_MISMATCH: an address value was supplied but doesn't match PRIMO's
  *   master data (a blank field correctly falls back silently, see addressLookup.ts)
@@ -101,6 +112,15 @@ export function classifyForExport(rows: MemberJoinRow[], options: ClassifyOption
     if (emailPartners.length) {
       codes.push("DUPLICATE_EMAIL");
       reasons.push(`อีเมล ${row.email ?? ""} ซ้ำกับ ${emailPartners.join(", ")}`);
+    }
+    const badNameChars = findNonEnThChars(row.first_name, row.last_name);
+    if (badNameChars.length) {
+      codes.push("NAME_NOT_EN_TH");
+      reasons.push(`ชื่อ/นามสกุล มีตัวอักษรที่ไม่ใช่อังกฤษหรือไทย: ${badNameChars.join(" ")}`);
+    }
+    if (isLostName(row.first_name) || isLostName(row.last_name)) {
+      codes.push("NAME_LOST");
+      reasons.push("ชื่อหรือนามสกุล เป็นเครื่องหมาย ? ล้วน (ตัวอักษรเดิมหาย)");
     }
     if (!record._tierMapped) {
       codes.push("TIER_NOT_FOUND");
